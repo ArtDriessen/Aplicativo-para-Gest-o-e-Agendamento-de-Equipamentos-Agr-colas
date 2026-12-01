@@ -47,7 +47,7 @@ jobs:
           DB_NAME: agenda_testes
       - name: Vulnerabilidades nas dependências
         run: npm audit --omit=dev --audit-level=high
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.banco == 'mysql:8.4'
         with:
           name: package-lock
