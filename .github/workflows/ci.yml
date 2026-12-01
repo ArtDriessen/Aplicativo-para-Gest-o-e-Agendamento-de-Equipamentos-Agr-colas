@@ -1,0 +1,54 @@
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - banco: 'mysql:8.4'
+            saude: 'mysqladmin ping -h 127.0.0.1 -ptestes'
+          - banco: 'mariadb:11.4'
+            saude: 'healthcheck.sh --connect --innodb_initialized'
+    services:
+      db:
+        image: ${{ matrix.banco }}
+        env:
+          MYSQL_ROOT_PASSWORD: testes
+          MYSQL_DATABASE: agenda_testes
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="${{ matrix.saude }}" --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - name: Testes com SQLite
+        run: npm test
+      - name: Testes com banco de produção
+        run: npm test
+        env:
+          DB_CLIENT: mysql
+          DB_HOST: 127.0.0.1
+          DB_USER: root
+          DB_PASSWORD: testes # banco descartável, criado só para este teste
+          DB_NAME: agenda_testes
+      - name: Vulnerabilidades nas dependências
+        run: npm audit --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@v4
+        if: matrix.banco == 'mysql:8.4'
+        with:
+          name: package-lock
+          path: package-lock.json
