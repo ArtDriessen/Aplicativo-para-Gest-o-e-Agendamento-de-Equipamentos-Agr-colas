@@ -6,6 +6,7 @@ import { Login, Register, Privacy, PasswordForm } from './auth.jsx';
 import { Home, MyReservations, MyReport } from './member.jsx';
 import { Equipment, Booking } from './booking.jsx';
 import { Admin } from './admin.jsx';
+import { Payments } from './pagamentos.jsx';
 
 function useRoute() {
   const read = () => window.location.hash.replace(/^#\/?/, '').split('/');
@@ -51,12 +52,13 @@ function Logged({ user, page, param, onLogout }) {
   const logout = async () => {
     try { await api('/auth/logout', { method: 'POST' }); onLogout(); } catch (e) { window.alert(e.message); }
   };
-  const menu = [['', 'inicio', 'Início'], ['agendar', 'agenda', 'Agendar'], ['reservas', 'lista', 'Reservas'], ['maquinas', 'trator', 'Máquinas'],
+  const menu = [['', 'inicio', 'Início'], ['agendar', 'agenda', 'Agendar'], ['reservas', 'lista', 'Reservas'], ['pagamentos', 'dinheiro', 'Pagar'],
     user.role === 'admin' ? ['admin', 'painel', 'Admin'] : ['relatorios', 'grafico', 'Relatórios'], ['conta', 'conta', 'Conta']];
   let view;
   if (!config.data) view = <Loading error={config.error} />;
   else if (page === 'agendar') view = <Booking equipmentId={param} config={config.data} />;
   else if (page === 'maquinas') view = <Equipment />;
+  else if (page === 'pagamentos') view = <Payments config={config.data} />;
   else if (page === 'reservas') view = <MyReservations config={config.data} created={param} />;
   else if (page === 'relatorios') view = <MyReport />;
   else if (page === 'admin' && user.role === 'admin') view = <Admin tab={param} user={user} />;

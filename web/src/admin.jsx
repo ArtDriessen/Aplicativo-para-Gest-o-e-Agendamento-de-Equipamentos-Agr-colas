@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { api } from './api.js';
 import { useLoad, Loading, Notice, Badge, useAction, formData } from './ui.jsx';
-import { money, parseMoney, period, today, RESERVATION, PAYMENT, KIND } from './format.js';
+import { money, parseMoney, period, today, RESERVATION, PAYMENT, KIND, PLAN } from './format.js';
+import { AdminPayments } from './pagamentos.jsx';
 
-const TABS = [['resumo', 'Resumo'], ['reservas', 'Reservas'], ['associados', 'Associados'], ['equipamentos', 'Equipamentos'], ['manutencao', 'Manutenção'], ['relatorios', 'Relatórios'], ['auditoria', 'Auditoria']];
+const TABS = [['resumo', 'Resumo'], ['reservas', 'Reservas'], ['pagamentos', 'Pagamentos'], ['associados', 'Associados'], ['equipamentos', 'Equipamentos'], ['manutencao', 'Manutenção'], ['relatorios', 'Relatórios'], ['auditoria', 'Auditoria']];
 
 export function Admin({ tab = 'resumo', user }) {
-  const View = { resumo: Summary, reservas: Reservations, associados: Members, equipamentos: EquipmentAdmin, manutencao: Maintenance, relatorios: Reports, auditoria: Audit }[tab] || Summary;
+  const View = { resumo: Summary, reservas: Reservations, pagamentos: AdminPayments, associados: Members, equipamentos: EquipmentAdmin, manutencao: Maintenance, relatorios: Reports, auditoria: Audit }[tab] || Summary;
   return (
     <>
       <h1>Painel administrativo</h1>
@@ -24,6 +25,7 @@ function Summary() {
   const items = [
     ['associados', data.pendingMembers, 'cadastros para aprovar'],
     ['reservas', data.pendingReservations, 'reservas para aprovar'],
+    ['pagamentos', data.pendingPayments, 'comprovantes para conferir'],
     ['reservas', money(data.receivableCents), 'a receber'],
     ['reservas', data.refunds, 'pagamentos a devolver'],
     ['manutencao', data.openMaintenance, 'manutenções abertas'],
@@ -67,7 +69,7 @@ function Reservations() {
       {list.map((r) => (
         <article className="cartao" key={r.id}>
           <div className="linha entre"><h3>{r.equipmentName}</h3><Badge info={RESERVATION[r.status]} /></div>
-          <p>{period(r.start, r.end)}<br /><strong>{r.userName}</strong> {r.userPhone && <a href={`https://wa.me/55${r.userPhone}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>}</p>
+          <p>{period(r.start, r.end)}<br /><span className="suave">{PLAN[r.paymentPlan]}</span><br /><strong>{r.userName}</strong> {r.userPhone && <a href={`https://wa.me/55${r.userPhone}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>}</p>
           {r.notes && <p className="suave">Obs.: {r.notes}</p>}
           <div className="linha entre"><span className="preco">{money(r.totalCents)}</span><Badge info={PAYMENT[r.paymentStatus]} /></div>
           <div className="acoes">
@@ -140,9 +142,8 @@ function EquipmentAdmin() {
     const f = formData(e);
     run(async () => {
       const priceHourCents = parseMoney(f.hour);
-      const priceDayCents = parseMoney(f.day);
-      if (Number.isNaN(priceHourCents) || Number.isNaN(priceDayCents)) throw new Error('Valor inválido. Use o formato 150,00.');
-      const body = { name: f.name, kind: f.kind, description: f.description, priceHourCents, priceDayCents, active: f.active === 'on' };
+      if (priceHourCents === null || Number.isNaN(priceHourCents) || priceHourCents <= 0) throw new Error('Informe o valor por hora, por exemplo 150,00.');
+      const body = { name: f.name, kind: f.kind, description: f.description, priceHourCents, active: f.active === 'on' };
       await api(editing.id ? `/equipment/${editing.id}` : '/equipment', { method: editing.id ? 'PUT' : 'POST', body });
       setEditing(null);
       await reload();
@@ -156,8 +157,7 @@ function EquipmentAdmin() {
         <label>Nome<input name="name" required maxLength={120} defaultValue={editing.name} /></label>
         <label>Tipo<select name="kind" defaultValue={editing.kind || 'maquina'}><option value="maquina">Máquina</option><option value="implemento">Implemento</option></select></label>
         <label>Descrição<textarea name="description" maxLength={500} defaultValue={editing.description} /></label>
-        <label>Valor por hora em R$ (vazio = não aluga por hora)<input name="hour" inputMode="decimal" defaultValue={cents(editing.priceHourCents)} /></label>
-        <label>Valor por dia em R$ (vazio = não aluga por dia)<input name="day" inputMode="decimal" defaultValue={cents(editing.priceDayCents)} /></label>
+        <label>Valor do aluguel por hora, em R$<input name="hour" inputMode="decimal" required placeholder="150,00" defaultValue={cents(editing.priceHourCents)} /></label>
         <label className="marcar"><input name="active" type="checkbox" defaultChecked={editing.active !== false} /><span>Disponível para reservas</span></label>
         <div className="acoes"><button disabled={busy}>Salvar</button><button type="button" className="secundario" onClick={() => setEditing(null)}>Voltar</button></div>
       </form>
@@ -171,7 +171,7 @@ function EquipmentAdmin() {
       {data.equipment.map((e) => (
         <article className="cartao" key={e.id}>
           <div className="linha entre"><h3>{e.name}</h3><span className={`selo ${e.active ? '' : 'neutro'}`}>{e.active ? KIND[e.kind] : 'Inativo'}</span></div>
-          <p className="suave">Hora: {e.priceHourCents === null ? '—' : money(e.priceHourCents)} · Dia: {e.priceDayCents === null ? '—' : money(e.priceDayCents)}</p>
+          <p className="suave">{money(e.priceHourCents)} por hora</p>
           <button className="secundario" onClick={() => setEditing(e)}>Editar</button>
         </article>
       ))}

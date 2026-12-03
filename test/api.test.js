@@ -8,6 +8,11 @@ import { ensureAdmin } from '../server/bootstrap.js';
 import { nowLocal, addDays } from '../server/lib/time.js';
 import { csvCell } from '../server/routes/admin.js';
 import { cpf } from '../server/lib/validate.js';
+import { openSqlite } from '../server/db/sqlite.js';
+import { migrate } from '../server/db/schema.js';
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const proof = (data = PNG, name = 'comprovante.png') => ({ name, data });
 
 // Por padrão usa SQLite em memória; no GitHub Actions o mesmo teste roda também no MySQL.
 const env = {
@@ -130,7 +135,7 @@ describe('APAGROH Agenda Rural', () => {
   });
 
   test('cadastro de equipamento', async () => {
-    const res = await admin.post('/api/equipment', { name: 'Trator 75cv', kind: 'maquina', description: 'Teste', priceHourCents: 12000, priceDayCents: 80000 });
+    const res = await admin.post('/api/equipment', { name: 'Trator 75cv', kind: 'maquina', description: 'Teste', priceHourCents: 12000 });
     assert.equal(res.status, 200);
     tractor = res.data.id;
   });
@@ -153,7 +158,7 @@ describe('APAGROH Agenda Rural', () => {
     const attempts = await Promise.all([ana, bia, ana, bia, ana, bia].map((c) =>
       c.post('/api/reservations', { equipmentId: tractor, mode: 'dia', startDate: D(10), endDate: D(11) })));
     assert.deepEqual(attempts.map((a) => a.status).sort(), [200, 409, 409, 409, 409, 409]);
-    assert.equal(attempts.find((a) => a.status === 200).data.totalCents, 160000);
+    assert.equal(attempts.find((a) => a.status === 200).data.totalCents, 2 * 14 * 12000, 'dia inteiro = horas de funcionamento x valor da hora');
   });
 
   test('datas e horários inválidos', async () => {
@@ -263,6 +268,125 @@ describe('APAGROH Agenda Rural', () => {
     assert.equal(rateKey('2001:db8:1:2:aaaa::1'), rateKey('2001:db8:1:2:bbbb:cccc:dddd:eeee'));
     assert.notEqual(rateKey('2001:db8:1:2::1'), rateKey('2001:db8:1:3::1'));
     assert.equal(rateKey('::ffff:10.0.0.1'), '10.0.0.1');
+  });
+
+
+  // Reserva já encerrada, criada direto no banco (o uso real só acontece no futuro).
+  async function seed(email, plan, start, hours = 2, status = 'concluida') {
+    const [u] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
+    const [day, time] = start.split(' ');
+    const from = Number(time.slice(0, 2));
+    const r = await db.run(`INSERT INTO reservations (user_id, equipment_id, mode, start_at, end_at, quantity, unit_price_cents, total_cents, status, notes, admin_note, payment_status, payment_plan, created_at, updated_at)
+      VALUES (?, ?, 'hora', ?, ?, ?, 12000, ?, ?, '', '', 'pendente', ?, ?, ?)`,
+    [u.id, tractor, start, `${day} ${String(from + hours).padStart(2, '0')}:00`, hours, hours * 12000, status, plan, nowLocal(), nowLocal()]);
+    return r.insertId;
+  }
+  const status = async (id) => (await db.query('SELECT payment_status, payment_id FROM reservations WHERE id = ?', [id]))[0];
+
+  test('o valor do equipamento é obrigatório e só por hora', async () => {
+    const body = { name: 'Sem preço', kind: 'maquina', description: '' };
+    assert.equal((await admin.post('/api/equipment', body)).status, 400);
+    assert.equal((await admin.post('/api/equipment', { ...body, priceHourCents: 0 })).status, 400);
+    const list = (await admin.get('/api/equipment')).data.equipment;
+    assert.ok(list.every((e) => 'priceHourCents' in e && !('priceDayCents' in e)));
+  });
+
+  test('pagamento após o uso: comprovante, conferência e acesso restrito', async () => {
+    const id = await seed('assoc1@exemplo.test', 'uso', `${D(-3)} 08:00`, 2);
+    const billing = (await ana.get('/api/billing')).data;
+    assert.ok(billing.perUse.some((r) => r.id === id));
+    assert.equal((await ana.post('/api/payments', { kind: 'uso', reservationId: id, method: 'boleto' })).status, 400, 'boleto ainda desligado');
+    assert.equal((await ana.post('/api/payments', { kind: 'uso', reservationId: id, proof: proof(Buffer.from('<script>alert(1)</script>').toString('base64'), 'x.html') })).status, 400);
+    assert.equal((await ana.post('/api/payments', { kind: 'uso', reservationId: id, proof: proof(Buffer.alloc(2.1 * 1024 * 1024, 0xff).toString('base64')) })).status, 413);
+    assert.equal((await bia.post('/api/payments', { kind: 'uso', reservationId: id, method: 'pix' })).status, 409, 'reserva de outro associado');
+    const sent = await ana.post('/api/payments', { kind: 'uso', reservationId: id, method: 'pix', proof: proof() });
+    assert.equal(sent.status, 200);
+    assert.equal(sent.data.amountCents, 24000);
+    assert.equal((await ana.post('/api/payments', { kind: 'uso', reservationId: id, method: 'pix' })).status, 409, 'não paga duas vezes');
+    assert.equal((await status(id)).payment_status, 'analise');
+    assert.equal((await ana.post(`/api/reservations/${id}/cancel`)).status, 409);
+    assert.equal((await ana.post(`/api/reservations/${id}/plan`, { paymentPlan: 'mensal' })).status, 409);
+    const file = await ana.get(`/api/payments/${sent.data.id}/proof`);
+    assert.equal(file.status, 200);
+    assert.equal(file.headers.get('content-type'), 'image/png');
+    assert.match(file.headers.get('content-security-policy'), /sandbox/);
+    assert.equal((await bia.get(`/api/payments/${sent.data.id}/proof`)).status, 404);
+    assert.equal((await ana.get('/api/admin/payments')).status, 403);
+    const queue = (await admin.get('/api/admin/payments')).data.payments;
+    assert.equal(queue.length, 1);
+    assert.ok(queue[0].hasProof && queue[0].userName && queue[0].reservations[0].id === id);
+    assert.equal((await admin.get(`/api/payments/${sent.data.id}/proof`)).status, 200);
+    assert.equal((await ana.post(`/api/admin/payments/${sent.data.id}`, { action: 'confirm' })).status, 403);
+    assert.equal((await admin.post(`/api/admin/payments/${sent.data.id}`, { action: 'confirm' })).status, 200);
+    assert.equal((await status(id)).payment_status, 'pago');
+    assert.equal((await admin.post(`/api/admin/payments/${sent.data.id}`, { action: 'confirm' })).status, 409);
+    assert.equal((await admin.post(`/api/admin/reservations/${id}`, { action: 'unpay' })).status, 409, 'pago por comprovante não se desfaz aqui');
+  });
+
+  test('fechamento mensal: um pagamento para todo o mês, recusa e desistência', async () => {
+    const month = D(-70).slice(0, 7);
+    const a = await seed('assoc1@exemplo.test', 'mensal', `${month}-10 08:00`, 2);
+    const b = await seed('assoc1@exemplo.test', 'mensal', `${month}-12 08:00`, 3);
+    const other = await seed('assoc1@exemplo.test', 'uso', `${month}-14 08:00`, 1);
+    const group = (await ana.get('/api/billing')).data.months.find((m) => m.month === month);
+    assert.equal(group.totalCents, 5 * 12000);
+    assert.equal(group.reservations.length, 2);
+    assert.equal((await ana.post('/api/payments', { kind: 'mensal', month: '2026-13' })).status, 400);
+    assert.equal((await bia.post('/api/payments', { kind: 'mensal', month })).status, 409, 'outro associado não tem nada neste mês');
+    const first = await ana.post('/api/payments', { kind: 'mensal', month, method: 'pix' });
+    assert.equal(first.data.amountCents, 60000);
+    assert.deepEqual([(await status(a)).payment_status, (await status(b)).payment_status, (await status(other)).payment_status], ['analise', 'analise', 'pendente']);
+    assert.equal((await ana.post(`/api/payments/${first.data.id}/cancel`)).status, 200);
+    assert.deepEqual([(await status(a)).payment_status, (await status(a)).payment_id], ['pendente', null]);
+    assert.equal((await ana.post(`/api/payments/${first.data.id}/cancel`)).status, 409);
+    const second = await ana.post('/api/payments', { kind: 'mensal', month, method: 'pix' });
+    assert.equal((await ana.post(`/api/payments/${second.data.id}/proof`, { proof: proof() })).status, 200);
+    assert.equal((await ana.post(`/api/payments/${second.data.id}/proof`, {})).status, 400);
+    assert.equal((await bia.post(`/api/payments/${second.data.id}/proof`, { proof: proof() })).status, 404);
+    assert.equal((await admin.post(`/api/admin/payments/${second.data.id}`, { action: 'reject', note: 'Valor diferente' })).status, 200);
+    assert.deepEqual([(await status(a)).payment_status, (await status(b)).payment_status], ['pendente', 'pendente']);
+    const history = (await ana.get('/api/billing')).data.payments;
+    assert.equal(history.find((p) => p.id === second.data.id).reviewNote, 'Valor diferente');
+    assert.equal((await ana.get('/api/billing')).data.months.find((m) => m.month === month).totalCents, 60000);
+  });
+
+  test('forma de pagamento da reserva e valor pelas horas trabalhadas', async () => {
+    const future = await ana.post('/api/reservations', { equipmentId: tractor, mode: 'hora', date: D(40), startHour: 8, endHour: 10, paymentPlan: 'mensal' });
+    assert.equal(future.status, 200);
+    const mine = (await ana.get('/api/reservations')).data.reservations.find((r) => r.id === future.data.id);
+    assert.equal(mine.paymentPlan, 'mensal');
+    assert.equal((await ana.post('/api/reservations', { equipmentId: tractor, mode: 'hora', date: D(41), startHour: 8, endHour: 9, paymentPlan: 'cartao' })).status, 400);
+    assert.equal((await ana.post(`/api/reservations/${future.data.id}/plan`, { paymentPlan: 'uso' })).status, 200);
+    assert.equal((await bia.post(`/api/reservations/${future.data.id}/plan`, { paymentPlan: 'mensal' })).status, 404);
+    const id = await seed('assoc1@exemplo.test', 'uso', `${D(-1)} 08:00`, 2, 'confirmada');
+    assert.equal((await admin.post(`/api/admin/reservations/${id}`, { action: 'complete', usedHours: 2.5 })).status, 200);
+    const [row] = await db.query('SELECT total_cents, used_hours_tenths FROM reservations WHERE id = ?', [id]);
+    assert.deepEqual([row.total_cents, row.used_hours_tenths], [30000, 25]);
+    await admin.post(`/api/reservations/${future.data.id}/cancel`);
+  });
+
+  test('chave Pix definida pelo administrador', async () => {
+    assert.equal((await ana.put('/api/admin/settings', { pixKey: 'x', pixHolder: 'y' })).status, 403);
+    assert.equal((await admin.put('/api/admin/settings', { pixKey: '12.345.678/0001-90', pixHolder: 'APAGROH' })).status, 200);
+    const cfg = (await ana.get('/api/config')).data;
+    assert.equal(cfg.pixKey, '12.345.678/0001-90');
+    assert.equal(cfg.pixHolder, 'APAGROH');
+    assert.deepEqual(cfg.methods.map((m) => [m.id, m.enabled]), [['pix', true], ['boleto', false], ['cartao', false]]);
+    assert.equal((await admin.put('/api/admin/settings', { pixKey: 'a'.repeat(200) })).status, 400);
+  });
+
+  test('banco da primeira versão recebe as colunas novas', async () => {
+    const old = await openSqlite(':memory:');
+    await old.run('CREATE TABLE reservations (id INTEGER PRIMARY KEY, user_id INT, equipment_id INT, start_at VARCHAR(16), payment_status VARCHAR(10))');
+    await migrate(old);
+    await migrate(old);
+    const cols = (await old.query('PRAGMA table_info(reservations)')).map((c) => c.name);
+    assert.ok(cols.includes('payment_plan') && cols.includes('payment_id'));
+    await old.close();
+  });
+
+  test('pedido grande demais é recusado', async () => {
+    assert.equal((await ana.post('/api/payments', { kind: 'uso', reservationId: 1, proof: proof('A'.repeat(3_100_000)) })).status, 413);
   });
 
   test('bloqueio e nova senha encerram sessões', async () => {

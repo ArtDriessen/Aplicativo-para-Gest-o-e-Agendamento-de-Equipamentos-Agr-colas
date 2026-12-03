@@ -4,12 +4,15 @@ import { audit } from '../lib/audit.js';
 import { nowLocal, addDays, daysBetween, atHour } from '../lib/time.js';
 
 export const ACTIVE = "('pendente','confirmada')";
+export const OWED = "('pendente','analise')";
 
 // Trechos fixos de SQL: o pedido escolhe apenas o nome do filtro.
+export const PLANS = ['uso', 'mensal'];
+
 const FILTERS = {
   pendentes: "r.status = 'pendente'",
   confirmadas: "r.status = 'confirmada'",
-  'a-receber': "r.payment_status = 'pendente' AND r.status IN ('confirmada','concluida')",
+  'a-receber': "r.payment_status IN ('pendente','analise') AND r.status IN ('confirmada','concluida')",
   'a-devolver': "r.payment_status = 'estornar'",
   todas: '',
 };
@@ -19,14 +22,14 @@ export const shapeReservation = (r) => ({
   start: r.start_at, end: r.end_at, quantity: r.quantity, unitPriceCents: r.unit_price_cents, totalCents: r.total_cents,
   status: r.status, notes: r.notes, adminNote: r.admin_note,
   usedHours: r.used_hours_tenths === null ? null : r.used_hours_tenths / 10,
-  paymentStatus: r.payment_status, paidMethod: r.paid_method, paidAt: r.paid_at,
+  paymentStatus: r.payment_status, paymentPlan: r.payment_plan, paymentId: r.payment_id, paidMethod: r.paid_method, paidAt: r.paid_at,
   ...(r.user_name ? { userName: r.user_name, userPhone: r.user_phone } : {}),
 });
 
 // Período pedido, sempre calculado no servidor.
 function period(body, config, today) {
   const mode = v.oneOf(body.mode, 'Tipo de reserva', ['hora', 'dia']);
-  let start, end, quantity, firstDay;
+  let start, end, quantity, firstDay, days = 1;
   if (mode === 'hora') {
     firstDay = v.date(body.date, 'Data');
     const from = v.integer(body.startHour, 'Hora inicial', config.openHour, config.closeHour - 1);
@@ -35,13 +38,15 @@ function period(body, config, today) {
   } else {
     firstDay = v.date(body.startDate, 'Data inicial');
     const last = v.date(body.endDate, 'Data final');
-    quantity = daysBetween(firstDay, last) + 1;
-    if (quantity < 1) throw new HttpError(400, 'A data final deve ser igual ou posterior à inicial.');
-    if (quantity > config.maxReservationDays) throw new HttpError(400, `A reserva pode ter no máximo ${config.maxReservationDays} dias.`);
+    days = daysBetween(firstDay, last) + 1;
+    if (days < 1) throw new HttpError(400, 'A data final deve ser igual ou posterior à inicial.');
+    if (days > config.maxReservationDays) throw new HttpError(400, `A reserva pode ter no máximo ${config.maxReservationDays} dias.`);
+    // O valor é sempre por hora: cada dia reservado vale o horário de funcionamento inteiro.
+    quantity = days * (config.closeHour - config.openHour);
     [start, end] = [atHour(firstDay, 0), atHour(addDays(last, 1), 0)];
   }
   if (daysBetween(today, firstDay) > config.maxAdvanceDays) throw new HttpError(400, `Só é possível reservar com até ${config.maxAdvanceDays} dias de antecedência.`);
-  return { mode, start, end, quantity };
+  return { mode, start, end, quantity, days };
 }
 
 export const cancelledPayment = (current) => (current === 'pago' ? 'estornar' : current === 'pendente' ? 'cancelado' : current);
@@ -92,6 +97,7 @@ export default [
       throw new HttpError(400, p.mode === 'dia' ? 'Reservas por dia começam a partir de amanhã.' : 'Escolha um horário futuro.');
     }
     const notes = v.text(ctx.body.notes, 'Observação', { min: 0, max: 300 });
+    const plan = v.oneOf(ctx.body.paymentPlan ?? 'uso', 'Forma de pagamento', PLANS);
 
     return ctx.db.transaction(async (tx) => {
       // Ordem das travas: usuário e depois equipamento.
@@ -99,8 +105,8 @@ export default [
       await tx.lockRow('equipment', equipmentId);
       const [e] = await tx.query('SELECT * FROM equipment WHERE id = ? AND active = 1', [equipmentId]);
       if (!e) throw new HttpError(404, 'Equipamento indisponível.');
-      const unit = p.mode === 'hora' ? e.price_hour_cents : e.price_day_cents;
-      if (unit === null) throw new HttpError(400, `Este equipamento não é reservado por ${p.mode}.`);
+      const unit = e.price_hour_cents;
+      if (!unit) throw new HttpError(400, 'Este equipamento está sem valor por hora cadastrado.');
 
       if (ctx.user.role !== 'admin') {
         const [{ total }] = await tx.query(`SELECT COUNT(*) AS total FROM reservations WHERE user_id = ? AND status IN ${ACTIVE} AND end_at > ?`, [ctx.user.id, now]);
@@ -116,9 +122,9 @@ export default [
       const status = ctx.config.requireReservationApproval && ctx.user.role !== 'admin' ? 'pendente' : 'confirmada';
       const total = unit * p.quantity;
       const r = await tx.run(
-        `INSERT INTO reservations (user_id, equipment_id, mode, start_at, end_at, quantity, unit_price_cents, total_cents, status, notes, admin_note, payment_status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
-        [ctx.user.id, equipmentId, p.mode, p.start, p.end, p.quantity, unit, total, status, notes, total > 0 ? 'pendente' : 'isento', now, now]);
+        `INSERT INTO reservations (user_id, equipment_id, mode, start_at, end_at, quantity, unit_price_cents, total_cents, status, notes, admin_note, payment_status, payment_plan, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+        [ctx.user.id, equipmentId, p.mode, p.start, p.end, p.quantity, unit, total, status, notes, total > 0 ? 'pendente' : 'isento', plan, now, now]);
       await audit(ctx, 'reserva_criada', `reserva ${r.insertId}`, ctx.user.id, tx);
       return { id: r.insertId, status, totalCents: total };
     });
@@ -128,9 +134,21 @@ export default [
     const now = nowLocal();
     if (!['pendente', 'confirmada'].includes(r.status)) throw new HttpError(409, 'Esta reserva não pode mais ser cancelada.');
     if (ctx.user.role !== 'admin' && r.start_at <= now) throw new HttpError(409, 'A reserva já começou. Fale com a diretoria.');
+    if (r.payment_status === 'analise') throw new HttpError(409, 'Há um pagamento em análise para esta reserva.');
     await tx.run("UPDATE reservations SET status = 'cancelada', payment_status = ?, updated_at = ? WHERE id = ?",
       [cancelledPayment(r.payment_status), now, r.id]);
     await audit(ctx, 'reserva_cancelada', `reserva ${r.id}`, ctx.user.id, tx);
+    return { ok: true };
+  })],
+
+  // O associado pode trocar a forma de pagamento enquanto nada foi pago ou enviado.
+  ['POST', '/api/reservations/:id/plan', 'user', async (ctx) => change(ctx, async (r, tx) => {
+    if (r.user_id !== ctx.user.id) throw new HttpError(404, 'Reserva não encontrada.');
+    const plan = v.oneOf(ctx.body.paymentPlan, 'Forma de pagamento', PLANS);
+    if (r.payment_status !== 'pendente' || !['pendente', 'confirmada', 'concluida'].includes(r.status)) {
+      throw new HttpError(409, 'A forma de pagamento não pode mais ser alterada.');
+    }
+    await tx.run('UPDATE reservations SET payment_plan = ?, updated_at = ? WHERE id = ?', [plan, nowLocal(), r.id]);
     return { ok: true };
   })],
 
@@ -154,6 +172,8 @@ export default [
         const h = ctx.body.usedHours;
         if (typeof h !== 'number' || !(h >= 0 && h <= 2000)) throw new HttpError(400, 'Horas utilizadas inválidas.');
         set.used_hours_tenths = Math.round(h * 10);
+        // Valor por hora: se nada foi cobrado ainda, o total passa a ser o das horas trabalhadas.
+        if (r.payment_status === 'pendente' && !r.payment_id) set.total_cents = Math.round(h * r.unit_price_cents);
       }
     } else if (action === 'pay') {
       if (r.payment_status !== 'pendente' || !['confirmada', 'concluida'].includes(r.status)) deny();
@@ -161,7 +181,7 @@ export default [
       set.paid_method = v.oneOf(ctx.body.method, 'Forma de pagamento', ['pix', 'dinheiro', 'transferencia', 'outro']);
       set.paid_at = now;
     } else if (action === 'unpay') {
-      if (r.payment_status !== 'pago') deny();
+      if (r.payment_status !== 'pago' || r.payment_id) deny();
       Object.assign(set, { payment_status: 'pendente', paid_method: null, paid_at: null });
     } else {
       if (r.payment_status !== 'estornar') deny();
@@ -185,9 +205,9 @@ export default [
     return {
       completed: used.length,
       hours: sum(used.filter((r) => r.mode === 'hora'), 'quantity'),
-      days: sum(used.filter((r) => r.mode === 'dia'), 'quantity'),
+      days: used.filter((r) => r.mode === 'dia').reduce((t, r) => t + daysBetween(r.start_at.slice(0, 10), r.end_at.slice(0, 10)), 0),
       paidCents: sum(rows.filter((r) => r.payment_status === 'pago'), 'total_cents'),
-      pendingCents: sum(rows.filter((r) => r.payment_status === 'pendente' && ['confirmada', 'concluida'].includes(r.status)), 'total_cents'),
+      pendingCents: sum(rows.filter((r) => ['pendente', 'analise'].includes(r.payment_status) && ['confirmada', 'concluida'].includes(r.status)), 'total_cents'),
       byEquipment: Object.entries(byEquipment).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     };
   }],

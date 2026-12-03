@@ -7,21 +7,17 @@ const MAX_CENTS = 10_000_000;
 
 const shape = (e) => ({
   id: e.id, name: e.name, kind: e.kind, description: e.description,
-  priceHourCents: e.price_hour_cents, priceDayCents: e.price_day_cents, active: !!e.active,
+  priceHourCents: e.price_hour_cents, active: !!e.active,
 });
 
 function parse(b) {
-  const price = (value, label) => (value === null ? null : v.integer(value, label, 0, MAX_CENTS));
-  const data = [
+  return [
     v.text(b.name, 'Nome', { min: 2 }),
     v.oneOf(b.kind, 'Tipo', ['maquina', 'implemento']),
     v.text(b.description, 'Descrição', { min: 0, max: 500 }),
-    price(b.priceHourCents, 'Valor por hora'),
-    price(b.priceDayCents, 'Valor por dia'),
+    v.integer(b.priceHourCents, 'Valor por hora', 1, MAX_CENTS),
     b.active === false ? 0 : 1,
   ];
-  if (data[3] === null && data[4] === null) throw new HttpError(400, 'Informe o valor por hora, por dia ou ambos.');
-  return data;
 }
 
 async function find(ctx) {
@@ -39,8 +35,8 @@ export default [
 
   ['POST', '/api/equipment', 'admin', async (ctx) => {
     const r = await ctx.db.run(
-      `INSERT INTO equipment (name, kind, description, price_hour_cents, price_day_cents, active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`, [...parse(ctx.body), nowLocal()]);
+      `INSERT INTO equipment (name, kind, description, price_hour_cents, active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`, [...parse(ctx.body), nowLocal()]);
     await audit(ctx, 'equipamento_criado', `equipamento ${r.insertId}`);
     return { id: r.insertId };
   }],
@@ -48,9 +44,9 @@ export default [
   ['PUT', '/api/equipment/:id', 'admin', async (ctx) => {
     const e = await find(ctx);
     await ctx.db.run(
-      `UPDATE equipment SET name = ?, kind = ?, description = ?, price_hour_cents = ?, price_day_cents = ?, active = ? WHERE id = ?`,
+      `UPDATE equipment SET name = ?, kind = ?, description = ?, price_hour_cents = ?, active = ? WHERE id = ?`,
       [...parse(ctx.body), e.id]);
-    await audit(ctx, 'equipamento_alterado', `equipamento ${e.id}: hora ${ctx.body.priceHourCents}, dia ${ctx.body.priceDayCents}`);
+    await audit(ctx, 'equipamento_alterado', `equipamento ${e.id}: hora ${ctx.body.priceHourCents}`);
     return { ok: true };
   }],
 

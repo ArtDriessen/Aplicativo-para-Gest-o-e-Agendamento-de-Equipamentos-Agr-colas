@@ -8,6 +8,9 @@ import equipment from './routes/equipment.js';
 import reservations from './routes/reservations.js';
 import maintenance from './routes/maintenance.js';
 import admin from './routes/admin.js';
+import payments from './routes/payments.js';
+import { paymentSettings } from './routes/payments.js';
+import { publicMethods } from './payments/providers.js';
 
 const MAX_BODY = 16 * 1024;
 const TYPES = {
@@ -16,14 +19,14 @@ const TYPES = {
 };
 
 const settings = [
-  ['GET', '/api/config', 'user', async ({ config }) => ({
+  ['GET', '/api/config', 'user', async ({ config, db }) => ({
     openHour: config.openHour, closeHour: config.closeHour, maxReservationDays: config.maxReservationDays,
-    maxAdvanceDays: config.maxAdvanceDays, pixKey: config.pixKey,
+    maxAdvanceDays: config.maxAdvanceDays, ...(await paymentSettings(db, config)), methods: publicMethods(),
   })],
 ];
 
-const routes = [...settings, ...auth, ...equipment, ...reservations, ...maintenance, ...admin].map(([method, path, access, handler]) => ({
-  method, access, handler,
+const routes = [...settings, ...auth, ...equipment, ...reservations, ...maintenance, ...admin, ...payments].map(([method, path, access, handler, options = {}]) => ({
+  method, access, handler, maxBody: options.maxBody || MAX_BODY,
   regex: new RegExp(`^${path.replace(/\./g, '\\.').replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`),
 }));
 
@@ -74,12 +77,12 @@ function checkOrigin(req, config) {
   if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Formato não suportado.');
 }
 
-async function readBody(req) {
+async function readBody(req, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, 'Pedido grande demais.');
+    if (size > limit) throw new HttpError(413, 'Pedido grande demais.');
     chunks.push(chunk);
   }
   let body;
@@ -146,12 +149,16 @@ export function createApp({ db, config, staticDir, log = console.error }) {
         if (ctx.user.mustChangePassword && path !== '/api/auth/password') throw new HttpError(403, 'Troque sua senha provisória para continuar.');
         if (route.access === 'admin' && ctx.user.role !== 'admin') throw new HttpError(403, 'Acesso restrito à administração.');
       }
-      ctx.body = req.method === 'GET' ? {} : await readBody(req);
+      ctx.body = req.method === 'GET' ? {} : await readBody(req, route.maxBody);
       const result = await route.handler(ctx);
       if (!res.writableEnded) sendJson(res, 200, result);
     } catch (err) {
       if (res.headersSent) return res.end();
-      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message, ...err.extra });
+      if (err instanceof HttpError) {
+        // Corpo grande demais: o resto do envio não será lido, então a conexão é encerrada.
+        if (err.status === 413) res.setHeader('Connection', 'close');
+        return sendJson(res, err.status, { error: err.message, ...err.extra });
+      }
       log('Erro interno:', err);
       sendJson(res, 500, { error: 'Erro interno. Tente novamente em instantes.' });
     }

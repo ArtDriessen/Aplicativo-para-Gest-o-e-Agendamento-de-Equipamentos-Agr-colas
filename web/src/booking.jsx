@@ -16,7 +16,7 @@ export function Equipment() {
           <div className="linha entre"><h3>{e.name}</h3><span className="selo">{KIND[e.kind]}</span></div>
           {e.description && <p className="suave">{e.description}</p>}
           <p className="preco">
-            {[e.priceHourCents !== null && `${money(e.priceHourCents)} por hora`, e.priceDayCents !== null && `${money(e.priceDayCents)} por dia`].filter(Boolean).join(' · ')}
+            {money(e.priceHourCents)} por hora
           </p>
           <a className="botao cheio" href={`#/agendar/${e.id}`}>Ver disponibilidade e agendar</a>
         </article>
@@ -50,7 +50,9 @@ const overlaps = (busy, start, end) => busy.filter((b) => b.start < end && b.end
 
 function Schedule({ equipment, config }) {
   const now = today();
-  const [mode, setMode] = useState(equipment.priceHourCents !== null ? 'hora' : 'dia');
+  const [mode, setMode] = useState('hora');
+  const perDay = config.closeHour - config.openHour;
+  const [plan, setPlan] = useState('uso');
   const [month, setMonth] = useState(now.slice(0, 7));
   const [first, setFirst] = useState(null);
   const [last, setLast] = useState(null);
@@ -103,7 +105,7 @@ function Schedule({ equipment, config }) {
   } else if (mode === 'dia' && first) {
     const quantity = Math.round((Date.parse(end) - Date.parse(first)) / 86400000) + 1;
     selection = {
-      quantity, price: equipment.priceDayCents, start: `${first} 00:00`, end: `${addDays(end, 1)} 00:00`,
+      quantity: quantity * perDay, days: quantity, price: equipment.priceHourCents, start: `${first} 00:00`, end: `${addDays(end, 1)} 00:00`,
       body: { startDate: first, endDate: end },
     };
   }
@@ -111,7 +113,7 @@ function Schedule({ equipment, config }) {
 
   const confirm = () => action.run(async () => {
     try {
-      const r = await api('/reservations', { method: 'POST', body: { equipmentId: equipment.id, mode, notes, ...selection.body } });
+      const r = await api('/reservations', { method: 'POST', body: { equipmentId: equipment.id, mode, notes, paymentPlan: plan, ...selection.body } });
       window.location.hash = `#/reservas/${r.status}`;
     } catch (e) {
       calendar.reload();
@@ -122,9 +124,8 @@ function Schedule({ equipment, config }) {
   return (
     <>
       <div className="abas" role="group" aria-label="Tipo de reserva">
-        {[['hora', equipment.priceHourCents], ['dia', equipment.priceDayCents]].filter(([, p]) => p !== null).map(([m, p]) => (
-          <button type="button" key={m} aria-pressed={mode === m} onClick={() => { setMode(m); reset(); }}>Por {m} · {money(p)}</button>
-        ))}
+        <button type="button" aria-pressed={mode === 'hora'} onClick={() => { setMode('hora'); reset(); }}>Por hora · {money(equipment.priceHourCents)}/h</button>
+        <button type="button" aria-pressed={mode === 'dia'} onClick={() => { setMode('dia'); reset(); }}>Dia inteiro · {perDay} h</button>
       </div>
       <div className="cartao">
         <div className="linha entre">
@@ -178,7 +179,15 @@ function Schedule({ equipment, config }) {
         <div className="cartao">
           <h3>Resumo</h3>
           <p>{equipment.name}<br />{period(selection.start, selection.end)}</p>
-          <p className="preco">{selection.quantity} × {money(selection.price)} = {money(selection.quantity * selection.price)}</p>
+          <p className="preco">
+            {selection.days ? `${selection.days} dia(s) × ${perDay} h = ` : ''}{selection.quantity} h × {money(selection.price)} = {money(selection.quantity * selection.price)}
+          </p>
+          {selection.days && <p className="suave">O valor é por hora. Se a máquina trabalhar menos horas, a diretoria pode ajustar ao concluir o uso.</p>}
+          <fieldset>
+            <legend>Como você prefere pagar?</legend>
+            <label className="marcar"><input type="radio" name="plan" checked={plan === 'uso'} onChange={() => setPlan('uso')} /><span><strong>Após o uso</strong><br />Pix direto para a conta da APAGROH, com comprovante.</span></label>
+            <label className="marcar"><input type="radio" name="plan" checked={plan === 'mensal'} onChange={() => setPlan('mensal')} /><span><strong>No fim do mês</strong><br />Um único pagamento com todos os usos do mês.</span></label>
+          </fieldset>
           <label>Observação (opcional)<textarea maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
           {conflict && <Notice kind="erro">Há dias ou horários ocupados no período escolhido.</Notice>}
           {action.messages}

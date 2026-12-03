@@ -2,7 +2,7 @@ import { HttpError } from '../lib/errors.js';
 import * as v from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { hashPassword, temporaryPassword } from '../lib/security.js';
-import { nowLocal, addDays } from '../lib/time.js';
+import { nowLocal, addDays, daysBetween } from '../lib/time.js';
 
 // Evita que o Excel interprete um texto digitado por alguém como fórmula.
 export function csvCell(value) {
@@ -27,10 +27,10 @@ async function usageReport(ctx) {
       name: e.name,
       completed: used.length,
       hours: sum(used.filter((r) => r.mode === 'hora'), (r) => r.quantity),
-      days: sum(used.filter((r) => r.mode === 'dia'), (r) => r.quantity),
+      days: sum(used.filter((r) => r.mode === 'dia'), (r) => daysBetween(r.start_at.slice(0, 10), r.end_at.slice(0, 10))),
       usedHours: sum(used, (r) => r.used_hours_tenths || 0) / 10,
       paidCents: sum(mine.filter((r) => r.payment_status === 'pago'), (r) => r.total_cents),
-      pendingCents: sum(mine.filter((r) => r.payment_status === 'pendente' && ['confirmada', 'concluida'].includes(r.status)), (r) => r.total_cents),
+      pendingCents: sum(mine.filter((r) => ['pendente', 'analise'].includes(r.payment_status) && ['confirmada', 'concluida'].includes(r.status)), (r) => r.total_cents),
       maintenanceCents: sum(mnt.filter((m) => m.equipment_id === e.id), (m) => m.cost_cents),
     };
   });
@@ -46,7 +46,8 @@ export default [
       pendingReservations: await count("SELECT COUNT(*) AS total FROM reservations WHERE status = 'pendente' AND end_at > ?", [now]),
       openMaintenance: await count("SELECT COUNT(*) AS total FROM maintenance WHERE status = 'agendada'"),
       refunds: await count("SELECT COUNT(*) AS total FROM reservations WHERE payment_status = 'estornar'"),
-      receivableCents: await count("SELECT COALESCE(SUM(total_cents), 0) AS total FROM reservations WHERE payment_status = 'pendente' AND status IN ('confirmada','concluida')"),
+      receivableCents: await count("SELECT COALESCE(SUM(total_cents), 0) AS total FROM reservations WHERE payment_status IN ('pendente','analise') AND status IN ('confirmada','concluida')"),
+      pendingPayments: await count("SELECT COUNT(*) AS total FROM payments WHERE status = 'analise'"),
     };
   }],
 

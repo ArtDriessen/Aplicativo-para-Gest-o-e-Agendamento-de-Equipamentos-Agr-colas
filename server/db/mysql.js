@@ -23,7 +23,7 @@ export async function openMysql(cfg) {
     },
     // Trava a linha até o fim da transação: reservas simultâneas do mesmo item são serializadas.
     async lockRow(table, id) {
-      if (!['equipment', 'users'].includes(table)) throw new Error('Tabela inválida');
+      if (!['equipment', 'users', 'payments'].includes(table)) throw new Error('Tabela inválida');
       await conn.execute(`SELECT id FROM ${table} WHERE id = ? FOR UPDATE`, [id]);
     },
   });

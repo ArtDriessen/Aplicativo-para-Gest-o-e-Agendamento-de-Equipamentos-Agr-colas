@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { useLoad, Loading, Notice, Badge, Icon, useAction } from './ui.jsx';
-import { money, period, RESERVATION, PAYMENT } from './format.js';
+import { money, period, RESERVATION, PAYMENT, PLAN } from './format.js';
 
 export const Home = ({ user }) => (
   <>
@@ -12,7 +12,8 @@ export const Home = ({ user }) => (
       <a className="bloco destaque" href="#/agendar"><Icon name="agenda" /><strong>Agendar Máquina</strong></a>
       <a className="bloco" href="#/maquinas"><Icon name="trator" /><strong>Máquinas Disponíveis</strong></a>
       <a className="bloco" href="#/reservas"><Icon name="lista" /><strong>Minhas Reservas</strong></a>
-      <a className="bloco" href="#/relatorios"><Icon name="grafico" /><strong>Relatórios</strong></a>
+      <a className="bloco" href="#/pagamentos"><Icon name="dinheiro" /><strong>Pagamentos</strong></a>
+      <a className="bloco largo" href="#/relatorios"><Icon name="grafico" /><strong>Relatórios</strong></a>
       {user.role === 'admin' && <a className="bloco largo" href="#/admin"><Icon name="painel" /><strong>Painel administrativo</strong></a>}
     </div>
     <img className="paisagem" src="/img/campo.svg" alt="" />
@@ -29,14 +30,17 @@ export function MyReservations({ config, created }) {
       try { await api(`/reservations/${r.id}/cancel`, { method: 'POST' }); } finally { await reload(); }
     }, 'Reserva cancelada.');
   };
+  const changePlan = (r, paymentPlan) => action.run(async () => {
+    try { await api(`/reservations/${r.id}/plan`, { method: 'POST', body: { paymentPlan } }); } finally { await reload(); }
+  }, 'Forma de pagamento atualizada.');
   const now = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date());
-  const owes = data.reservations.some((r) => r.paymentStatus === 'pendente' && ['confirmada', 'concluida'].includes(r.status));
+  const owes = data.reservations.some((r) => r.paymentStatus === 'pendente' && ['confirmada', 'concluida'].includes(r.status) && r.end <= now);
   return (
     <>
       <h1>Minhas reservas</h1>
       {created && <Notice>{created === 'pendente' ? 'Pedido enviado! A diretoria vai analisar.' : 'Reserva confirmada!'}</Notice>}
       {action.messages}
-      {owes && config.pixKey && <Notice kind="atencao">Para pagar por Pix, use a chave <strong>{config.pixKey}</strong>. A diretoria confirma o recebimento.</Notice>}
+      {owes && <Notice kind="atencao">Você tem usos para pagar. <a href="#/pagamentos">Ir para Pagamentos</a></Notice>}
       {!data.reservations.length && <Notice>Você ainda não tem reservas. <a href="#/agendar">Agendar agora</a></Notice>}
       {data.reservations.map((r) => (
         <article className="cartao" key={r.id}>
@@ -47,6 +51,13 @@ export function MyReservations({ config, created }) {
             <Badge info={r.status === 'pendente' && r.paymentStatus === 'pendente' ? null : PAYMENT[r.paymentStatus]} />
           </div>
           {r.adminNote && <p className="suave">Diretoria: {r.adminNote}</p>}
+          {r.paymentStatus === 'pendente' && ['pendente', 'confirmada', 'concluida'].includes(r.status) && (
+            <label>Forma de pagamento
+              <select value={r.paymentPlan} disabled={action.busy} onChange={(e) => changePlan(r, e.target.value)}>
+                {Object.entries(PLAN).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+          )}
           {['pendente', 'confirmada'].includes(r.status) && r.start > now && (
             <div className="acoes"><button className="perigo" disabled={action.busy} onClick={() => cancel(r)}>Cancelar reserva</button></div>
           )}

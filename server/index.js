@@ -18,7 +18,7 @@ async function main() {
 
   const server = createServer(createApp({ db, config, staticDir: `${root}dist` }));
   server.headersTimeout = 10_000;
-  server.requestTimeout = 15_000;
+  server.requestTimeout = 60_000; // comprovantes enviados por internet rural
   server.listen(config.port, () => console.log(`APAGROH Agenda Rural no ar (porta ${config.port})`));
 
   for (const signal of ['SIGINT', 'SIGTERM']) {

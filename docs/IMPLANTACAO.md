@@ -21,7 +21,7 @@ Plano com suporte a aplicações Node.js.
 | `DB_HOST` | `127.0.0.1` |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD` | dados do banco criado no painel |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | primeiro administrador |
-| `PIX_KEY` | chave Pix da associação (opcional) |
+| `PIX_KEY` | opcional: a chave Pix e o titular são cadastrados no painel, na aba Pagamentos |
 
 As demais opções estão em `.env.example`. Senhas nunca devem ir para o GitHub.
 

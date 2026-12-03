@@ -21,6 +21,29 @@ const TABLES = [
     expires_at BIGINT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
+  `CREATE TABLE IF NOT EXISTS payments (
+    id {ID},
+    user_id INT NOT NULL,
+    kind VARCHAR(8) NOT NULL,
+    method VARCHAR(10) NOT NULL,
+    provider VARCHAR(20) NOT NULL,
+    provider_ref VARCHAR(120) NULL,
+    amount_cents INT NOT NULL,
+    status VARCHAR(10) NOT NULL,
+    reference_month VARCHAR(7) NULL,
+    proof_name VARCHAR(120) NULL,
+    proof_type VARCHAR(20) NULL,
+    proof_data {BLOB} NULL,
+    review_note VARCHAR(300) NOT NULL,
+    created_at VARCHAR(16) NOT NULL,
+    reviewed_at VARCHAR(16) NULL,
+    reviewed_by INT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS settings (
+    name VARCHAR(40) NOT NULL PRIMARY KEY,
+    value VARCHAR(300) NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS equipment (
     id {ID},
     name VARCHAR(120) NOT NULL,
@@ -46,6 +69,8 @@ const TABLES = [
     admin_note VARCHAR(300) NOT NULL,
     used_hours_tenths INT NULL,
     payment_status VARCHAR(10) NOT NULL,
+    payment_plan VARCHAR(8) NOT NULL DEFAULT 'uso',
+    payment_id INT NULL,
     paid_method VARCHAR(15) NULL,
     paid_at VARCHAR(16) NULL,
     created_at VARCHAR(16) NOT NULL,
@@ -79,13 +104,28 @@ const INDEXES = [
   'CREATE INDEX idx_res_equip ON reservations (equipment_id, start_at)',
   'CREATE INDEX idx_res_user ON reservations (user_id, start_at)',
   'CREATE INDEX idx_maint_equip ON maintenance (equipment_id, start_at)',
+  'CREATE INDEX idx_res_payment ON reservations (payment_id)',
+  'CREATE INDEX idx_pay_user ON payments (user_id, status)',
+];
+
+// Colunas acrescentadas depois da primeira versão (bancos já em uso).
+const COLUMNS = [
+  ['reservations', 'payment_plan', "VARCHAR(8) NOT NULL DEFAULT 'uso'"],
+  ['reservations', 'payment_id', 'INT NULL'],
 ];
 
 export async function migrate(db) {
   const mysql = db.client === 'mysql';
   for (const sql of TABLES) {
     const id = mysql ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
-    await db.run(sql.replace('{ID}', id).replace('{ASCII}', mysql ? 'CHARACTER SET ascii COLLATE ascii_bin' : '') + (mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' : ''));
+    await db.run(sql.replace('{ID}', id).replace('{BLOB}', mysql ? 'LONGBLOB' : 'BLOB').replace('{ASCII}', mysql ? 'CHARACTER SET ascii COLLATE ascii_bin' : '') + (mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' : ''));
+  }
+  for (const [table, column, definition] of COLUMNS) {
+    try {
+      await db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    } catch (err) {
+      if (!(err.code === 'ER_DUP_FIELDNAME' || /duplicate column/i.test(err.message))) throw err;
+    }
   }
   for (const sql of INDEXES) {
     try {

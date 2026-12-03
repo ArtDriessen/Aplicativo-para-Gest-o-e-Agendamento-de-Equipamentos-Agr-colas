@@ -13,6 +13,7 @@ Nenhum sistema é totalmente imune a ataques. Estas são as proteções existent
 - Verificação de origem e cabeçalho próprio (CSRF)
 - Preços e situação calculados no servidor; travas no banco contra reserva dupla
 - CPF mascarado na lista; consulta completa fica registrada na auditoria
+- Comprovantes: só JPG, PNG ou PDF (conferido pelo conteúdo), até 2 MB, entregues apenas ao dono e à administração, com isolamento (sandbox) e cada acesso registrado
 - Proteção contra fórmulas na planilha exportada
 - Testes automatizados e atualização de dependências (Dependabot)
 
@@ -22,7 +23,8 @@ Nenhum sistema é totalmente imune a ataques. Estas são as proteções existent
 - Quem usar muitos endereços de internet pode atrapalhar logins ou lotar a fila de 200 cadastros pendentes. Um CAPTCHA reduz esse risco.
 - Com muitas tentativas erradas, uma conta pode ficar temporariamente indisponível em um aparelho novo.
 - Não há verificação de e-mail, segundo fator para administradores nem recuperação de senha automática.
-- Pagamentos são registrados manualmente.
+- Pagamentos são conferidos manualmente pela diretoria, que deve comparar o valor com a conta antes de confirmar. Comprovantes de Pix podem ser falsificados.
+- Comprovantes ficam no banco de dados; revise o tamanho do banco de tempos em tempos.
 
 ## Antes do lançamento
 

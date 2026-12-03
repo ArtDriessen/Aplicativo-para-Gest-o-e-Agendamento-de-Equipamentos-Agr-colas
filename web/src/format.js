@@ -33,7 +33,13 @@ export const RESERVATION = {
   cancelada: ['Cancelada', 'neutro'], recusada: ['Recusada', 'erro'],
 };
 export const PAYMENT = {
-  pendente: ['Pagamento pendente', 'atencao'], pago: ['Pago', ''], cancelado: null, isento: ['Sem cobrança', 'neutro'],
+  pendente: ['Pagamento pendente', 'atencao'], analise: ['Pagamento em análise', 'atencao'], pago: ['Pago', ''], cancelado: null, isento: ['Sem cobrança', 'neutro'],
   estornar: ['Devolver pagamento', 'erro'], estornado: ['Pagamento devolvido', 'neutro'],
 };
+export const PAYMENT_STATE = {
+  analise: ['Em análise', 'atencao'], confirmado: ['Confirmado', ''], recusado: ['Recusado', 'erro'], cancelado: ['Cancelado', 'neutro'],
+};
+export const PLAN = { uso: 'Pagar após o uso', mensal: 'Pagar no fim do mês' };
+const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+export const monthName = (month) => (month ? `${MONTHS[Number(month.slice(5, 7)) - 1]} de ${month.slice(0, 4)}` : '');
 export const KIND = { maquina: 'Máquina', implemento: 'Implemento' };

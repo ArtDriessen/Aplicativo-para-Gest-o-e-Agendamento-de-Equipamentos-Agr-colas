@@ -8,6 +8,7 @@ const PATHS = {
   lista: 'M9 4h6v3H9zM9 5H5v16h14V5h-4M9 11h7M9 15h7',
   grafico: 'M4 20h16M7 20v-6M12 20V9M17 20V4',
   painel: 'M12 3 4 6v6c0 5 3.5 7.5 8 9 4.5-1.5 8-4 8-9V6ZM8.5 12l2.5 2.5 4.5-5',
+  dinheiro: 'M3 6h18v12H3zM3 10h18M7 15h4',
   conta: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c0-4 3.6-6 8-6s8 2 8 6',
 };
 
